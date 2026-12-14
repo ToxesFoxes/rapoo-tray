@@ -1,0 +1,107 @@
+//! 32x32 tray icon: battery percent as digits on top, a charge bar below.
+
+use crate::proto::Battery;
+use tray_icon::Icon;
+
+const S: usize = 32;
+
+// 3x5 digit glyphs, one row per u8 (3 low bits, MSB = left).
+const FONT: [[u8; 5]; 10] = [
+    [7, 5, 5, 5, 7],
+    [2, 6, 2, 2, 7],
+    [7, 1, 7, 4, 7],
+    [7, 1, 7, 1, 7],
+    [5, 5, 7, 1, 1],
+    [7, 4, 7, 1, 7],
+    [7, 4, 7, 5, 7],
+    [7, 1, 2, 2, 2],
+    [7, 5, 7, 5, 7],
+    [7, 5, 7, 1, 7],
+];
+const DASH: [u8; 5] = [0, 0, 7, 0, 0];
+
+struct Canvas([u8; S * S * 4]);
+
+impl Canvas {
+    fn px(&mut self, x: i32, y: i32, c: [u8; 4]) {
+        if (0..S as i32).contains(&x) && (0..S as i32).contains(&y) {
+            let i = (y as usize * S + x as usize) * 4;
+            self.0[i..i + 4].copy_from_slice(&c);
+        }
+    }
+    fn rect(&mut self, x0: i32, y0: i32, w: i32, h: i32, c: [u8; 4]) {
+        for y in y0..y0 + h {
+            for x in x0..x0 + w {
+                self.px(x, y, c);
+            }
+        }
+    }
+    fn glyph(&mut self, g: &[u8; 5], x0: i32, y0: i32, sc: i32, c: [u8; 4], outline: [u8; 4]) {
+        // outline pass, then fill pass
+        for pass in 0..2 {
+            for (row, bits) in g.iter().enumerate() {
+                for col in 0..3 {
+                    if bits >> (2 - col) & 1 == 0 {
+                        continue;
+                    }
+                    let (x, y) = (x0 + col * sc, y0 + row as i32 * sc);
+                    if pass == 0 {
+                        self.rect(x - 1, y - 1, sc + 2, sc + 2, outline);
+                    } else {
+                        self.rect(x, y, sc, sc, c);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn render(connected: bool, battery: Option<Battery>) -> Icon {
+    Icon::from_rgba(rgba(connected, battery), S as u32, S as u32).expect("icon")
+}
+
+pub fn rgba(connected: bool, battery: Option<Battery>) -> Vec<u8> {
+    let mut cv = Canvas([0; S * S * 4]);
+    let white = [255, 255, 255, 255];
+    let shadow = [0, 0, 0, 200];
+    let gray = [150, 150, 150, 255];
+
+    // digits
+    let text: Vec<&[u8; 5]> = match battery {
+        Some(b) if connected => b.percent.to_string().bytes().map(|d| &FONT[(d - b'0') as usize]).collect(),
+        _ => vec![&DASH, &DASH],
+    };
+    let sc = if text.len() >= 3 { 3 } else { 4 };
+    let gap = if text.len() >= 3 { 1 } else { 3 };
+    let w = text.len() as i32 * (3 * sc) + (text.len() as i32 - 1) * gap;
+    let mut x = (S as i32 - w) / 2;
+    let h = 5 * sc;
+    let y = (21 - h) / 2;
+    let fg = if connected { white } else { gray };
+    for g in &text {
+        cv.glyph(g, x, y, sc, fg, shadow);
+        x += 3 * sc + gap;
+    }
+
+    // charge bar
+    let (bx, by, bw, bh) = (1, 23, 28, 8);
+    cv.rect(bx - 1, by - 1, bw + 2, bh + 2, shadow);
+    cv.rect(bx, by, bw, bh, gray);
+    cv.rect(bx + 1, by + 1, bw - 2, bh - 2, [30, 30, 30, 255]);
+    cv.rect(bx + bw, by + 2, 2, bh - 4, gray); // battery nub
+    if let (true, Some(b)) = (connected, battery) {
+        let color = if b.charging {
+            [80, 170, 255, 255]
+        } else if b.percent > 50 {
+            [90, 210, 90, 255]
+        } else if b.percent > 20 {
+            [240, 200, 50, 255]
+        } else {
+            [240, 70, 60, 255]
+        };
+        let fill = ((bw - 2) * b.percent.max(1) as i32 + 99) / 100;
+        cv.rect(bx + 1, by + 1, fill, bh - 2, color);
+    }
+
+    cv.0.to_vec()
+}
