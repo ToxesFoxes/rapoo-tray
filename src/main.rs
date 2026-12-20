@@ -1,9 +1,12 @@
 #![windows_subsystem = "windows"]
 
+mod bt;
 mod icon;
 mod proto;
 
+use icon::Kind;
 use proto::{Battery, Mouse};
+use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
@@ -14,6 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 const WM_STATE: u32 = WM_APP + 1;
+const HEADSET_POLL: Duration = Duration::from_secs(20);
 const DPI_POLL: Duration = Duration::from_secs(3);
 const BATTERY_POLL: Duration = Duration::from_secs(60);
 const RECONNECT: Duration = Duration::from_secs(5);
@@ -105,6 +109,60 @@ fn worker(main_tid: u32, tx: mpsc::Sender<State>, rx: mpsc::Receiver<Cmd>) {
     }
 }
 
+/// Polls Windows for connected Bluetooth devices that report battery.
+fn bt_worker(main_tid: u32, tx: mpsc::Sender<Vec<bt::Headset>>) {
+    let mut last: Option<Vec<bt::Headset>> = None;
+    loop {
+        let now = bt::headsets();
+        if last.as_ref() != Some(&now) {
+            last = Some(now.clone());
+            if tx.send(now).is_err() {
+                return;
+            }
+            unsafe { PostThreadMessageW(main_tid, WM_STATE, 0, 0) };
+        }
+        std::thread::sleep(HEADSET_POLL);
+    }
+}
+
+struct HeadsetUi {
+    tray: TrayIcon,
+    info: MenuItem,
+    quit: MenuItem,
+    last: Option<bt::Headset>,
+}
+
+impl HeadsetUi {
+    fn new(h: &bt::Headset) -> Option<HeadsetUi> {
+        let menu = Menu::new();
+        let title = MenuItem::new(&h.name, false, None);
+        let info = MenuItem::new("", false, None);
+        let quit = MenuItem::with_id(format!("quit:{}", h.key), "Выход", true, None);
+        let _ = menu.append_items(&[&title, &info, &PredefinedMenuItem::separator(), &quit]);
+        let tray = TrayIconBuilder::new()
+            .with_id(format!("bt:{}", h.key))
+            .with_menu(Box::new(menu))
+            .with_icon(icon::render(Kind::Headphones, true, None))
+            .build()
+            .ok()?;
+        let mut ui = HeadsetUi { tray, info, quit, last: None };
+        ui.apply(h);
+        Some(ui)
+    }
+
+    fn apply(&mut self, h: &bt::Headset) {
+        if self.last.as_ref() == Some(h) {
+            return;
+        }
+        let txt = format!("Заряд: {}%", h.percent);
+        self.info.set_text(&txt);
+        let _ = self.tray.set_tooltip(Some(format!("{}\n{txt}", h.name)));
+        let b = Battery { percent: h.percent, charging: false };
+        let _ = self.tray.set_icon(Some(icon::render(Kind::Headphones, true, Some(b))));
+        self.last = Some(h.clone());
+    }
+}
+
 fn autostart_enabled() -> bool {
     winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
         .open_subkey(RUN_KEY)
@@ -169,7 +227,7 @@ impl Ui {
         self.dpi_menu.set_enabled(st.connected && !self.dpi_items.is_empty());
 
         let _ = self.tray.set_tooltip(Some(format!("Rapoo MT760\n{batt_txt}\n{dpi_txt}")));
-        let _ = self.tray.set_icon(Some(icon::render(st.connected, st.battery)));
+        let _ = self.tray.set_icon(Some(icon::render(Kind::Mouse, st.connected, st.battery)));
     }
 }
 
@@ -178,6 +236,9 @@ fn main() {
     let (state_tx, state_rx) = mpsc::channel::<State>();
     let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
     std::thread::spawn(move || worker(main_tid, state_tx, cmd_rx));
+    let (bt_tx, bt_rx) = mpsc::channel::<Vec<bt::Headset>>();
+    std::thread::spawn(move || bt_worker(main_tid, bt_tx));
+    let mut headsets: HashMap<String, HeadsetUi> = HashMap::new();
 
     let menu = Menu::new();
     let title = MenuItem::new("Rapoo MT760", false, None);
@@ -202,7 +263,7 @@ fn main() {
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_tooltip("Rapoo MT760")
-        .with_icon(icon::render(false, None))
+        .with_icon(icon::render(Kind::Mouse, false, None))
         .build()
         .expect("tray icon");
 
@@ -231,9 +292,23 @@ fn main() {
         while let Ok(st) = state_rx.try_recv() {
             ui.apply(&st);
         }
+        while let Ok(list) = bt_rx.try_recv() {
+            // one tray icon per connected headset; dropped (removed) when it disconnects
+            headsets.retain(|k, _| list.iter().any(|h| &h.key == k));
+            for h in &list {
+                match headsets.get_mut(&h.key) {
+                    Some(u) => u.apply(h),
+                    None => {
+                        if let Some(u) = HeadsetUi::new(h) {
+                            headsets.insert(h.key.clone(), u);
+                        }
+                    }
+                }
+            }
+        }
         while let Ok(ev) = MenuEvent::receiver().try_recv() {
             let id = ev.id();
-            if id == ui.quit.id() {
+            if id == ui.quit.id() || headsets.values().any(|h| id == h.quit.id()) {
                 return;
             } else if id == ui.refresh.id() {
                 let _ = cmd_tx.send(Cmd::Refresh);

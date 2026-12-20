@@ -1,12 +1,15 @@
 # rapoo-tray
 
 A tiny Windows tray app for the **Rapoo MT760** mouse — battery level and DPI without the 200 MB vendor software.
+Also shows the battery of connected **Bluetooth headphones** (tested with Sony WH-1000XM4) as a separate icon.
 
-![Tray icons: 84 %, charging, 35 %, 7 %, disconnected — on dark and light taskbars](docs/icons.png)
+![Tray icons: mouse 84 %, charging, disconnected; headphones 70 %, 35 %, 10 % — dark and light taskbars, bottom row at real tray size](docs/icons.png)
 
 - Battery percent drawn right in the tray icon, with a charge bar (blue = charging, green / yellow / red by level).
 - Tooltip and menu show battery, current DPI and level.
 - Switch DPI level from the menu.
+- Bluetooth headphones get their own icon framed by a headband, so it can't be mistaken for the mouse.
+  It appears when a headset that reports battery connects and disappears when it disconnects.
 - "Start with Windows" toggle, reconnects when the receiver is replugged.
 - ~0.5 MB exe, ~14 MB RAM (vs. ~210 MB for RapooOfficeDev). No Qt, no services, no network.
 
@@ -42,6 +45,11 @@ memory (DPI table at `0x638`, current level at `0x648`).
 
 Polling: DPI every 3 s, battery every 60 s.
 
+Headphones need no protocol work: Windows already stores the level a headset reports over HFP in
+property `{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2` of its Hands-Free AG device node. That value outlives
+the connection, so the app checks `{83DA6326-97A6-4088-9453-A1923F573B29} 15` (connected) on the
+`BTHENUM\DEV_<addr>` node of the same device container. Polled every 20 s; HFP reports in 10 % steps.
+
 Dev helpers:
 
 | command | what |
@@ -49,12 +57,14 @@ Dev helpers:
 | `cargo run --example status` | print battery and DPI |
 | `cargo run --example probe -- all` | read-only dump of known config addresses |
 | `cargo run --example enum` | list the receiver's HID collections |
+| `cargo run --example bt` | list connected Bluetooth devices with battery |
 | `tools/re/` | Frida tracer and disassembly scripts used for the RE |
 
 ## Русский
 
 Лёгкий трей для мыши Rapoo MT760: заряд прямо на иконке, текущий DPI, смена уровня DPI из меню,
-автозапуск. Заменяет официальный RapooOfficeDev (~210 МБ) — exe 0,5 МБ, ~14 МБ памяти.
+автозапуск. Заряд подключённых Bluetooth-наушников (проверено на Sony WH-1000XM4) — отдельной иконкой
+с дугой оголовья, чтобы не путать с мышью. Заменяет официальный RapooOfficeDev (~210 МБ) — exe 0,5 МБ, ~14 МБ памяти.
 Установка — `install.ps1` (копирует в Program Files и включает автозапуск). Протокол — в
 [PROTOCOL.md](PROTOCOL.md).
 

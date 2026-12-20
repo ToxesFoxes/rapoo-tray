@@ -56,28 +56,63 @@ impl Canvas {
     }
 }
 
-pub fn render(connected: bool, battery: Option<Battery>) -> Icon {
-    Icon::from_rgba(rgba(connected, battery), S as u32, S as u32).expect("icon")
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Mouse,
+    Headphones,
 }
 
-pub fn rgba(connected: bool, battery: Option<Battery>) -> Vec<u8> {
+pub fn render(kind: Kind, connected: bool, battery: Option<Battery>) -> Icon {
+    Icon::from_rgba(rgba(kind, connected, battery), S as u32, S as u32).expect("icon")
+}
+
+pub fn rgba(kind: Kind, connected: bool, battery: Option<Battery>) -> Vec<u8> {
     let mut cv = Canvas([0; S * S * 4]);
     let white = [255, 255, 255, 255];
     let shadow = [0, 0, 0, 200];
     let gray = [150, 150, 150, 255];
+    let fg = if connected { white } else { gray };
+
+    // Headphones: headband arc + ear cups framing the digits, so the two icons differ even at 16 px.
+    let headphones = kind == Kind::Headphones;
+    if headphones {
+        for pass in 0..2 {
+            let c = if pass == 0 { shadow } else { fg };
+            let grow = if pass == 0 { 1 } else { 0 };
+            // band: upper half of an elliptic ring centred at (15.5, 13)
+            let inside = |x: i32, y: i32, rx: f32, ry: f32| {
+                let (dx, dy) = ((x as f32 - 15.5) / rx, (y as f32 - 13.0) / ry);
+                dx * dx + dy * dy <= 1.0
+            };
+            let g = grow as f32;
+            for y in 0..13 {
+                for x in 0..S as i32 {
+                    if inside(x, y, 15.5 + g, 13.0 + g) && !inside(x, y, 13.5 - g, 11.0 - g) {
+                        cv.px(x, y, c);
+                    }
+                }
+            }
+            // cups
+            cv.rect(0 - grow, 11 - grow, 4 + 2 * grow, 10 + 2 * grow, c);
+            cv.rect(28 - grow, 11 - grow, 4 + 2 * grow, 10 + 2 * grow, c);
+        }
+    }
 
     // digits
     let text: Vec<&[u8; 5]> = match battery {
         Some(b) if connected => b.percent.to_string().bytes().map(|d| &FONT[(d - b'0') as usize]).collect(),
         _ => vec![&DASH, &DASH],
     };
-    let sc = if text.len() >= 3 { 3 } else { 4 };
-    let gap = if text.len() >= 3 { 1 } else { 3 };
+    let (sc, gap, top, bottom) = match (headphones, text.len() >= 3) {
+        (false, true) => (3, 1, 0, 21),
+        (false, false) => (4, 3, 0, 21),
+        (true, true) => (2, 1, 7, 21),
+        (true, false) => (3, 2, 5, 22),
+    };
     let w = text.len() as i32 * (3 * sc) + (text.len() as i32 - 1) * gap;
     let mut x = (S as i32 - w) / 2;
     let h = 5 * sc;
-    let y = (21 - h) / 2;
-    let fg = if connected { white } else { gray };
+    let y = top + (bottom - top - h) / 2;
     for g in &text {
         cv.glyph(g, x, y, sc, fg, shadow);
         x += 3 * sc + gap;
