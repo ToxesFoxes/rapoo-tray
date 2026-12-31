@@ -11,7 +11,8 @@ Also shows the battery of connected **Bluetooth headphones** (tested with Sony W
 - Switch DPI level from the menu.
 - Bluetooth headphones get their own icon framed by a headband, so it can't be mistaken for the mouse.
   It appears when a headset that reports battery connects and disappears when it disconnects.
-- Machenike G5 Pro gets a gamepad-shaped icon while it is on. Its firmware only knows 10 / 25 / 50 / 75 / 100 %.
+- Machenike G5 Pro gets a gamepad-shaped icon while it is on. Its firmware only knows 10 / 25 / 50 / 75 / 100 %
+  and no real level while charging, so a bolt is shown then.
 - "Start with Windows" toggle, reconnects when the receiver is replugged.
 - ~0.5 MB exe, ~14 MB RAM (vs. ~210 MB for RapooOfficeDev). No Qt, no services, no network.
 
@@ -68,7 +69,7 @@ Dev helpers:
 Лёгкий трей для мыши Rapoo MT760: заряд прямо на иконке, текущий DPI, смена уровня DPI из меню,
 автозапуск. Заряд подключённых Bluetooth-наушников (проверено на Sony WH-1000XM4) — отдельной иконкой
 с дугой оголовья, чтобы не путать с мышью. Заряд геймпада Machenike G5 Pro через донгл 2.4 ГГц — третьей, в форме геймпада
-(ступенями 10/25/50/75/100 %: точнее прошивка не считает). Заменяет официальный RapooOfficeDev (~210 МБ) — exe 0,5 МБ, ~14 МБ памяти.
+(ступенями 10/25/50/75/100 %: точнее прошивка не считает, а во время зарядки показывается молния). Заменяет официальный RapooOfficeDev (~210 МБ) — exe 0,5 МБ, ~14 МБ памяти.
 Установка — `install.ps1` (копирует в Program Files и включает автозапуск). Протокол — в
 [PROTOCOL.md](PROTOCOL.md).
 

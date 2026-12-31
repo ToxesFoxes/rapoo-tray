@@ -761,7 +761,7 @@ dependencies = [
 
 [[package]]
 name = "rapoo-tray"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "hidapi",
  "tray-icon",

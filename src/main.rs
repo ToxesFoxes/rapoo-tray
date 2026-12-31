@@ -123,6 +123,7 @@ fn bt_worker(main_tid: u32, tx: mpsc::Sender<Vec<Gadget>>) {
                 name: h.name,
                 kind: Kind::Headphones,
                 battery: Battery { percent: h.percent, charging: false },
+                before_charge: None,
             })
             .collect();
         if last.as_ref() != Some(&now) {
@@ -140,13 +141,19 @@ fn bt_worker(main_tid: u32, tx: mpsc::Sender<Vec<Gadget>>) {
 fn pad_worker(main_tid: u32, tx: mpsc::Sender<Vec<Gadget>>) {
     let Ok(mut api) = hidapi::HidApi::new() else { return };
     let mut last: Vec<Gadget> = Vec::new();
+    let mut unplugged_level = None;
     loop {
-        let now: Vec<Gadget> = pad::battery(&mut api)
+        let battery = pad::battery(&mut api);
+        if let Some(b) = battery.filter(|b| !b.charging) {
+            unplugged_level = Some(b.percent);
+        }
+        let now: Vec<Gadget> = battery
             .map(|battery| Gadget {
                 key: "pad".into(),
                 name: "Machenike G5 Pro".into(),
                 kind: Kind::Gamepad,
                 battery,
+                before_charge: unplugged_level.filter(|_| battery.charging),
             })
             .into_iter()
             .collect();
@@ -169,6 +176,20 @@ struct Gadget {
     name: String,
     kind: Kind,
     battery: Battery,
+    /// Last level seen before the cable went in (gamepad only).
+    before_charge: Option<u8>,
+}
+
+impl Gadget {
+    fn text(&self) -> String {
+        match (self.kind, self.battery.charging, self.before_charge) {
+            // the gamepad derives its level from voltage, which the charger lifts: the number means nothing
+            (Kind::Gamepad, true, Some(p)) => format!("⚡ Заряжается (до зарядки ≈{p}%)"),
+            (Kind::Gamepad, true, None) => "⚡ Заряжается".to_string(),
+            (Kind::Gamepad, false, _) => format!("Заряд: ≈{}%", self.battery.percent),
+            _ => battery_text(self.battery),
+        }
+    }
 }
 
 struct GadgetUi {
@@ -200,7 +221,7 @@ impl GadgetUi {
         if self.last.as_ref() == Some(g) {
             return;
         }
-        let txt = battery_text(g.battery);
+        let txt = g.text();
         self.info.set_text(&txt);
         let _ = self.tray.set_tooltip(Some(format!("{}\n{txt}", g.name)));
         let _ = self.tray.set_icon(Some(icon::render(g.kind, true, Some(g.battery))));

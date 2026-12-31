@@ -20,6 +20,12 @@ const FONT: [[u8; 5]; 10] = [
 ];
 const DASH: [u8; 5] = [0, 0, 7, 0, 0];
 
+// Lightning bolt, 9x14, one row per u16 (9 low bits, MSB = left).
+const BOLT: [u16; 14] = [
+    0b000011110, 0b000111100, 0b000111100, 0b001111000, 0b001111000, 0b011111111, 0b011111110, 0b000111100,
+    0b000111000, 0b001110000, 0b001100000, 0b011000000, 0b010000000, 0b000000000,
+];
+
 struct Canvas([u8; S * S * 4]);
 
 impl Canvas {
@@ -130,7 +136,18 @@ pub fn rgba(kind: Kind, connected: bool, battery: Option<Battery>) -> Vec<u8> {
     let h = 5 * sc;
     let y = top + (bottom - top - h) / 2;
     let (ink, edge) = if gamepad { ([20, 20, 20, 255], fg) } else { (fg, shadow) };
-    for g in &text {
+    // the gamepad's level is meaningless while charging, so it gets a bolt instead of digits
+    let bolt = gamepad && connected && battery.is_some_and(|b| b.charging);
+    if bolt {
+        for (row, bits) in BOLT.iter().enumerate() {
+            for col in 0..9 {
+                if bits >> (8 - col) & 1 == 1 {
+                    cv.px(11 + col, 3 + row as i32, ink);
+                }
+            }
+        }
+    }
+    for g in text.iter().filter(|_| !bolt) {
         cv.glyph(g, x, y, sc, ink, edge);
         x += 3 * sc + gap;
     }
@@ -151,7 +168,8 @@ pub fn rgba(kind: Kind, connected: bool, battery: Option<Battery>) -> Vec<u8> {
         } else {
             [240, 70, 60, 255]
         };
-        let fill = ((bw - 2) * b.percent.max(1) as i32 + 99) / 100;
+        let percent = if bolt { 100 } else { b.percent.max(1) };
+        let fill = ((bw - 2) * percent as i32 + 99) / 100;
         cv.rect(bx + 1, by + 1, fill, bh - 2, color);
     }
 
