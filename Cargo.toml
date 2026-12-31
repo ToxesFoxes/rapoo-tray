@@ -1,8 +1,8 @@
 [package]
 name = "rapoo-tray"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
-description = "Tiny Windows tray app: Rapoo MT760 mouse battery and DPI, plus Bluetooth headphone battery"
+description = "Tiny Windows tray app: Rapoo MT760 mouse battery and DPI, plus Bluetooth headphone and Machenike G5 Pro gamepad battery"
 license = "MIT"
 repository = "https://github.com/ToxesFoxes/rapoo-tray"
 readme = "README.md"

@@ -1,15 +1,17 @@
 # rapoo-tray
 
 A tiny Windows tray app for the **Rapoo MT760** mouse — battery level and DPI without the 200 MB vendor software.
-Also shows the battery of connected **Bluetooth headphones** (tested with Sony WH-1000XM4) as a separate icon.
+Also shows the battery of connected **Bluetooth headphones** (tested with Sony WH-1000XM4) as a separate icon, and of a
+**Machenike G5 Pro** gamepad behind its 2.4 GHz receiver as a third one.
 
-![Tray icons: mouse 84 %, charging, disconnected; headphones 70 %, 35 %, 10 % — dark and light taskbars, bottom row at real tray size](docs/icons.png)
+![Tray icons: mouse 84 %, charging, disconnected; headphones 70 %, 35 %, 10 %; gamepad 75 %, charging, 10 % — dark and light taskbars, bottom row at real tray size](docs/icons.png)
 
 - Battery percent drawn right in the tray icon, with a charge bar (blue = charging, green / yellow / red by level).
 - Tooltip and menu show battery, current DPI and level.
 - Switch DPI level from the menu.
 - Bluetooth headphones get their own icon framed by a headband, so it can't be mistaken for the mouse.
   It appears when a headset that reports battery connects and disappears when it disconnects.
+- Machenike G5 Pro gets a gamepad-shaped icon while it is on. Its firmware only knows 10 / 25 / 50 / 75 / 100 %.
 - "Start with Windows" toggle, reconnects when the receiver is replugged.
 - ~0.5 MB exe, ~14 MB RAM (vs. ~210 MB for RapooOfficeDev). No Qt, no services, no network.
 
@@ -57,6 +59,7 @@ Dev helpers:
 | `cargo run --example status` | print battery and DPI |
 | `cargo run --example probe -- all` | read-only dump of known config addresses |
 | `cargo run --example enum` | list the receiver's HID collections |
+| `cargo run --example pad` | print the gamepad battery |
 | `cargo run --example bt` | list connected Bluetooth devices with battery |
 | `tools/re/` | Frida tracer and disassembly scripts used for the RE |
 
@@ -64,11 +67,12 @@ Dev helpers:
 
 Лёгкий трей для мыши Rapoo MT760: заряд прямо на иконке, текущий DPI, смена уровня DPI из меню,
 автозапуск. Заряд подключённых Bluetooth-наушников (проверено на Sony WH-1000XM4) — отдельной иконкой
-с дугой оголовья, чтобы не путать с мышью. Заменяет официальный RapooOfficeDev (~210 МБ) — exe 0,5 МБ, ~14 МБ памяти.
+с дугой оголовья, чтобы не путать с мышью. Заряд геймпада Machenike G5 Pro через донгл 2.4 ГГц — третьей, в форме геймпада
+(ступенями 10/25/50/75/100 %: точнее прошивка не считает). Заменяет официальный RapooOfficeDev (~210 МБ) — exe 0,5 МБ, ~14 МБ памяти.
 Установка — `install.ps1` (копирует в Program Files и включает автозапуск). Протокол — в
 [PROTOCOL.md](PROTOCOL.md).
 
 ---
 
-Not affiliated with Rapoo. "Rapoo" and "MT760" are trademarks of their owner.
+Not affiliated with Rapoo or Machenike. Product names are trademarks of their owners.
 Licensed under [MIT](LICENSE).

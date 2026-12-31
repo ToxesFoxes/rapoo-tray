@@ -11,6 +11,9 @@ fn main() {
         (Kind::Headphones, true, b(70, false)),
         (Kind::Headphones, true, b(35, false)),
         (Kind::Headphones, true, b(10, false)),
+        (Kind::Gamepad, true, b(75, false)),
+        (Kind::Gamepad, true, b(100, true)),
+        (Kind::Gamepad, true, b(10, false)),
     ];
     let mut out = Vec::new();
     for (k, c, b) in cases { out.extend(icon::rgba(k, c, b)); }

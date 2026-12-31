@@ -2,6 +2,7 @@
 
 mod bt;
 mod icon;
+mod pad;
 mod proto;
 
 use icon::Kind;
@@ -18,6 +19,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 const WM_STATE: u32 = WM_APP + 1;
 const HEADSET_POLL: Duration = Duration::from_secs(20);
+const PAD_POLL: Duration = Duration::from_secs(60);
+const PAD_RETRY: Duration = Duration::from_secs(10);
 const DPI_POLL: Duration = Duration::from_secs(3);
 const BATTERY_POLL: Duration = Duration::from_secs(60);
 const RECONNECT: Duration = Duration::from_secs(5);
@@ -110,10 +113,18 @@ fn worker(main_tid: u32, tx: mpsc::Sender<State>, rx: mpsc::Receiver<Cmd>) {
 }
 
 /// Polls Windows for connected Bluetooth devices that report battery.
-fn bt_worker(main_tid: u32, tx: mpsc::Sender<Vec<bt::Headset>>) {
-    let mut last: Option<Vec<bt::Headset>> = None;
+fn bt_worker(main_tid: u32, tx: mpsc::Sender<Vec<Gadget>>) {
+    let mut last: Option<Vec<Gadget>> = None;
     loop {
-        let now = bt::headsets();
+        let now: Vec<Gadget> = bt::headsets()
+            .into_iter()
+            .map(|h| Gadget {
+                key: h.key,
+                name: h.name,
+                kind: Kind::Headphones,
+                battery: Battery { percent: h.percent, charging: false },
+            })
+            .collect();
         if last.as_ref() != Some(&now) {
             last = Some(now.clone());
             if tx.send(now).is_err() {
@@ -125,42 +136,95 @@ fn bt_worker(main_tid: u32, tx: mpsc::Sender<Vec<bt::Headset>>) {
     }
 }
 
-struct HeadsetUi {
+/// Polls the gamepad through its receiver; an empty list means it is off or unplugged.
+fn pad_worker(main_tid: u32, tx: mpsc::Sender<Vec<Gadget>>) {
+    let Ok(mut api) = hidapi::HidApi::new() else { return };
+    let mut last: Vec<Gadget> = Vec::new();
+    loop {
+        let now: Vec<Gadget> = pad::battery(&mut api)
+            .map(|battery| Gadget {
+                key: "pad".into(),
+                name: "Machenike G5 Pro".into(),
+                kind: Kind::Gamepad,
+                battery,
+            })
+            .into_iter()
+            .collect();
+        let wait = if now.is_empty() { PAD_RETRY } else { PAD_POLL };
+        if last != now {
+            last = now.clone();
+            if tx.send(now).is_err() {
+                return;
+            }
+            unsafe { PostThreadMessageW(main_tid, WM_STATE, 0, 0) };
+        }
+        std::thread::sleep(wait);
+    }
+}
+
+/// A battery-only device with its own tray icon, shown while it is connected.
+#[derive(Clone, Debug, PartialEq)]
+struct Gadget {
+    key: String,
+    name: String,
+    kind: Kind,
+    battery: Battery,
+}
+
+struct GadgetUi {
     tray: TrayIcon,
     info: MenuItem,
     quit: MenuItem,
-    last: Option<bt::Headset>,
+    last: Option<Gadget>,
 }
 
-impl HeadsetUi {
-    fn new(h: &bt::Headset) -> Option<HeadsetUi> {
+impl GadgetUi {
+    fn new(g: &Gadget) -> Option<GadgetUi> {
         let menu = Menu::new();
-        let title = MenuItem::new(&h.name, false, None);
+        let title = MenuItem::new(&g.name, false, None);
         let info = MenuItem::new("", false, None);
-        let quit = MenuItem::with_id(format!("quit:{}", h.key), "Выход", true, None);
+        let quit = MenuItem::with_id(format!("quit:{}", g.key), "Выход", true, None);
         let _ = menu.append_items(&[&title, &info, &PredefinedMenuItem::separator(), &quit]);
         let tray = TrayIconBuilder::new()
-            .with_id(format!("bt:{}", h.key))
+            .with_id(format!("gadget:{}", g.key))
             .with_menu(Box::new(menu))
-            .with_icon(icon::render(Kind::Headphones, true, None))
+            .with_icon(icon::render(g.kind, true, None))
             .build()
             .ok()?;
-        let mut ui = HeadsetUi { tray, info, quit, last: None };
-        ui.apply(h);
+        let mut ui = GadgetUi { tray, info, quit, last: None };
+        ui.apply(g);
         Some(ui)
     }
 
-    fn apply(&mut self, h: &bt::Headset) {
-        if self.last.as_ref() == Some(h) {
+    fn apply(&mut self, g: &Gadget) {
+        if self.last.as_ref() == Some(g) {
             return;
         }
-        let txt = format!("Заряд: {}%", h.percent);
+        let txt = battery_text(g.battery);
         self.info.set_text(&txt);
-        let _ = self.tray.set_tooltip(Some(format!("{}\n{txt}", h.name)));
-        let b = Battery { percent: h.percent, charging: false };
-        let _ = self.tray.set_icon(Some(icon::render(Kind::Headphones, true, Some(b))));
-        self.last = Some(h.clone());
+        let _ = self.tray.set_tooltip(Some(format!("{}\n{txt}", g.name)));
+        let _ = self.tray.set_icon(Some(icon::render(g.kind, true, Some(g.battery))));
+        self.last = Some(g.clone());
     }
+}
+
+/// One tray icon per connected gadget; dropped (removed) when it disconnects.
+fn sync_gadgets(uis: &mut HashMap<String, GadgetUi>, list: &[Gadget]) {
+    uis.retain(|k, _| list.iter().any(|g| &g.key == k));
+    for g in list {
+        match uis.get_mut(&g.key) {
+            Some(u) => u.apply(g),
+            None => {
+                if let Some(u) = GadgetUi::new(g) {
+                    uis.insert(g.key.clone(), u);
+                }
+            }
+        }
+    }
+}
+
+fn battery_text(b: Battery) -> String {
+    format!("Заряд: {}%{}", b.percent, if b.charging { " ⚡ заряжается" } else { "" })
 }
 
 fn autostart_enabled() -> bool {
@@ -200,7 +264,7 @@ impl Ui {
         let batt_txt = match (st.connected, st.battery) {
             (false, _) => "Мышь не найдена".to_string(),
             (true, None) => "Заряд: нет данных".to_string(),
-            (true, Some(b)) => format!("Заряд: {}%{}", b.percent, if b.charging { " ⚡ заряжается" } else { "" }),
+            (true, Some(b)) => battery_text(b),
         };
         let dpi_txt = match (st.dpi_index, st.dpi_table.get(st.dpi_index.unwrap_or(255) as usize)) {
             (Some(i), Some(v)) => format!("DPI: {} (уровень {}/{})", v, i + 1, st.dpi_table.len()),
@@ -236,9 +300,12 @@ fn main() {
     let (state_tx, state_rx) = mpsc::channel::<State>();
     let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
     std::thread::spawn(move || worker(main_tid, state_tx, cmd_rx));
-    let (bt_tx, bt_rx) = mpsc::channel::<Vec<bt::Headset>>();
+    let (bt_tx, bt_rx) = mpsc::channel::<Vec<Gadget>>();
     std::thread::spawn(move || bt_worker(main_tid, bt_tx));
-    let mut headsets: HashMap<String, HeadsetUi> = HashMap::new();
+    let (pad_tx, pad_rx) = mpsc::channel::<Vec<Gadget>>();
+    std::thread::spawn(move || pad_worker(main_tid, pad_tx));
+    let mut headsets: HashMap<String, GadgetUi> = HashMap::new();
+    let mut pads: HashMap<String, GadgetUi> = HashMap::new();
 
     let menu = Menu::new();
     let title = MenuItem::new("Rapoo MT760", false, None);
@@ -293,22 +360,14 @@ fn main() {
             ui.apply(&st);
         }
         while let Ok(list) = bt_rx.try_recv() {
-            // one tray icon per connected headset; dropped (removed) when it disconnects
-            headsets.retain(|k, _| list.iter().any(|h| &h.key == k));
-            for h in &list {
-                match headsets.get_mut(&h.key) {
-                    Some(u) => u.apply(h),
-                    None => {
-                        if let Some(u) = HeadsetUi::new(h) {
-                            headsets.insert(h.key.clone(), u);
-                        }
-                    }
-                }
-            }
+            sync_gadgets(&mut headsets, &list);
+        }
+        while let Ok(list) = pad_rx.try_recv() {
+            sync_gadgets(&mut pads, &list);
         }
         while let Ok(ev) = MenuEvent::receiver().try_recv() {
             let id = ev.id();
-            if id == ui.quit.id() || headsets.values().any(|h| id == h.quit.id()) {
+            if id == ui.quit.id() || headsets.values().chain(pads.values()).any(|g| id == g.quit.id()) {
                 return;
             } else if id == ui.refresh.id() {
                 let _ = cmd_tx.send(Cmd::Refresh);

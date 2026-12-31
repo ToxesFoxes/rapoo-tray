@@ -60,6 +60,7 @@ impl Canvas {
 pub enum Kind {
     Mouse,
     Headphones,
+    Gamepad,
 }
 
 pub fn render(kind: Kind, connected: bool, battery: Option<Battery>) -> Icon {
@@ -98,23 +99,39 @@ pub fn rgba(kind: Kind, connected: bool, battery: Option<Battery>) -> Vec<u8> {
         }
     }
 
+    // Gamepad: a solid body with two grips and dark digits on it, the inverse of the other two icons.
+    let gamepad = kind == Kind::Gamepad;
+    if gamepad {
+        for (g, c) in [(1, shadow), (0, fg)] {
+            cv.rect(4 - g, 0 - g, 7 + 2 * g, 2 + 2 * g, c); // shoulder buttons
+            cv.rect(21 - g, 0 - g, 7 + 2 * g, 2 + 2 * g, c);
+            cv.rect(2 - g, 2 - g, 28 + 2 * g, 16 + 2 * g, c); // body
+            cv.rect(0 - g, 6 - g, 32 + 2 * g, 12 + 2 * g, c);
+            cv.rect(0 - g, 17 - g, 8 + 2 * g, 4 + 2 * g, c); // grips
+            cv.rect(24 - g, 17 - g, 8 + 2 * g, 4 + 2 * g, c);
+        }
+    }
+
     // digits
     let text: Vec<&[u8; 5]> = match battery {
         Some(b) if connected => b.percent.to_string().bytes().map(|d| &FONT[(d - b'0') as usize]).collect(),
         _ => vec![&DASH, &DASH],
     };
-    let (sc, gap, top, bottom) = match (headphones, text.len() >= 3) {
-        (false, true) => (3, 1, 0, 21),
-        (false, false) => (4, 3, 0, 21),
-        (true, true) => (2, 1, 7, 21),
-        (true, false) => (3, 2, 5, 22),
+    let (sc, gap, top, bottom) = match (kind, text.len() >= 3) {
+        (Kind::Mouse, true) => (3, 1, 0, 21),
+        (Kind::Mouse, false) => (4, 3, 0, 21),
+        (Kind::Headphones, true) => (2, 1, 7, 21),
+        (Kind::Headphones, false) => (3, 2, 5, 22),
+        (Kind::Gamepad, true) => (2, 2, 2, 18),
+        (Kind::Gamepad, false) => (3, 3, 2, 18),
     };
     let w = text.len() as i32 * (3 * sc) + (text.len() as i32 - 1) * gap;
     let mut x = (S as i32 - w) / 2;
     let h = 5 * sc;
     let y = top + (bottom - top - h) / 2;
+    let (ink, edge) = if gamepad { ([20, 20, 20, 255], fg) } else { (fg, shadow) };
     for g in &text {
-        cv.glyph(g, x, y, sc, fg, shadow);
+        cv.glyph(g, x, y, sc, ink, edge);
         x += 3 * sc + gap;
     }
 
